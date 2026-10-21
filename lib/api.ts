@@ -113,6 +113,14 @@ export interface TimelineEvent {
   text: string;
   hashtags: string[];
   in_cluster: boolean;
+  platform: string;
+}
+export interface PlatformOrigin {
+  platform: string;
+  ts: string;
+  post_uid: string;
+  account_uid: string;
+  text: string;
 }
 export interface TimelineFrame {
   ts: string;
@@ -123,6 +131,7 @@ export interface TimelineFrame {
 export interface TimelineResponse {
   events: TimelineEvent[];
   cluster_account_uids: string[];
+  origins: PlatformOrigin[];
   frame: TimelineFrame | null;
 }
 
@@ -234,6 +243,12 @@ export interface Post {
   text: string | null;
   engagement: Record<string, number> | null;
   entities: Record<string, unknown> | null;
+  media_understanding: {
+    transcript: string | null;
+    ocr_text: string | null;
+    vlm_summary: string | null;
+  } | null;
+  source_url: string | null;
 }
 export interface PostPage {
   items: Post[];
@@ -275,6 +290,12 @@ export interface CollectorHealth {
 export interface CollectorHealthResponse {
   connectors: CollectorHealth[];
   queue_depths: Record<string, number>;
+  scraper?: {
+    enabled: boolean;
+    reachable?: boolean;
+    sessions?: Record<string, boolean>;
+    detail?: string;
+  } | null;
 }
 export const getCollectorHealth = () =>
   getJSON<CollectorHealthResponse>("/collectors/health");

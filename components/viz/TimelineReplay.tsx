@@ -80,8 +80,32 @@ export function TimelineReplay({
 
   if (!frame) return null;
 
+  const origins = timeline.origins ?? [];
+
   return (
     <div className="space-y-3">
+      {origins.length > 0 && (
+        <div className="rounded-xl border border-[color:var(--line)] bg-[color:var(--panel)] p-2.5">
+          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--muted)]">
+            Where it started · spread order
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {origins.map((o, i) => (
+              <span key={o.platform} className="inline-flex items-center gap-1.5">
+                {i > 0 && <span className="text-[color:var(--muted)]">→</span>}
+                <span
+                  className="chip inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px]"
+                  title={o.text}
+                >
+                  {i === 0 && <span className="pulse-dot text-[color:var(--emerald)]">●</span>}
+                  <span className="font-semibold text-[color:var(--fg)]">{o.platform}</span>
+                  <span className="font-mono text-[10px] text-[color:var(--muted)]">{fmtTime(o.ts)}</span>
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex items-center gap-3">
         <button
           onClick={() => {

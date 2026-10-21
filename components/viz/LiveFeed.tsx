@@ -64,11 +64,57 @@ export function LiveFeed({ posts, limit }: { posts: Post[]; limit?: number }) {
             {p.text && (
               <p className="mt-2 line-clamp-3 text-[13px] leading-relaxed text-[color:var(--fg)]">{p.text}</p>
             )}
+            {p.media_understanding &&
+              (p.media_understanding.transcript ||
+                p.media_understanding.ocr_text ||
+                p.media_understanding.vlm_summary) && (
+                <div className="mt-2 rounded-xl border border-[color:var(--line)] bg-[color:var(--panel-2)] p-2.5">
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--muted)]">
+                    What the media says
+                  </div>
+                  <div className="space-y-1.5">
+                    {p.media_understanding.transcript && (
+                      <div className="flex gap-1.5 text-[12px] leading-snug text-[color:var(--fg)]">
+                        <span className="chip shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[color:var(--accent-2)]">
+                          transcript
+                        </span>
+                        <span className="line-clamp-2">{p.media_understanding.transcript}</span>
+                      </div>
+                    )}
+                    {p.media_understanding.ocr_text && (
+                      <div className="flex gap-1.5 text-[12px] leading-snug text-[color:var(--fg)]">
+                        <span className="chip shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[color:var(--amber)]">
+                          ocr
+                        </span>
+                        <span className="line-clamp-2">{p.media_understanding.ocr_text}</span>
+                      </div>
+                    )}
+                    {p.media_understanding.vlm_summary && (
+                      <div className="flex gap-1.5 text-[12px] leading-snug text-[color:var(--fg)]">
+                        <span className="chip shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[color:var(--violet)]">
+                          vision
+                        </span>
+                        <span className="line-clamp-2">{p.media_understanding.vlm_summary}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             <div className="mt-2 flex items-center gap-4 text-[11px]">
               <Eng icon={<Heart size={12} />} value={eng.likes ?? eng.reactions} />
               <Eng icon={<Repeat2 size={12} />} value={eng.reposts ?? eng.retweets ?? eng.shares} />
               <Eng icon={<MessageCircle size={12} />} value={eng.comments ?? eng.replies} />
               <Eng icon={<Send size={12} />} value={eng.views} />
+              {p.source_url && (
+                <a
+                  href={p.source_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="ml-auto text-[color:var(--accent)] hover:underline"
+                >
+                  source ↗
+                </a>
+              )}
             </div>
           </div>
         );

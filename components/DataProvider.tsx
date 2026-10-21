@@ -83,12 +83,21 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const settle = <T,>(p: Promise<T>) => p.catch(() => null);
+
+    // Slow/optional work runs in the BACKGROUND so it never blocks the dashboard render:
+    //  - runSentiment() may call the external LLM for ambiguous/code-mixed posts (slow/possibly stalls)
+    //  - getTrends() runs BERTopic topic-modeling over the whole corpus (~tens of seconds, uncached)
+    // Each fills its panel in when ready instead of holding the whole page on "Analyzing…".
+    runSentiment().catch(() => {});
+    settle(getTrends("hour", scope)).then((trends) => {
+      if (trends) setData((prev) => ({ ...prev, trends }));
+    });
+
     try {
-      await runSentiment().catch(() => {}); // ensure posts are scored
-      const settle = <T,>(p: Promise<T>) => p.catch(() => null);
+      // Fast panels (all sub-second) — render these immediately.
       const [
         sentiment,
-        trends,
         graph,
         influencers,
         clusters,
@@ -98,7 +107,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         sources,
       ] = await Promise.all([
         settle(getSentiment("hour", scope)),
-        settle(getTrends("hour", scope)),
         settle(getGraph(scope)),
         settle(getInfluencers(12, scope)),
         settle(getClusters(scope)),
@@ -115,9 +123,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           ? { ...posts, items: posts.items.filter((p) => matchesKeywords(p.text, kws)) }
           : posts;
 
-      setData({
+      setData((prev) => ({
+        ...prev,
         sentiment,
-        trends,
         graph,
         influencers,
         clusters,
@@ -125,7 +133,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         demographics,
         posts: scopedPosts,
         sources,
-      });
+      }));
       setLastRun(new Date());
     } catch (e) {
       setError(String(e));
