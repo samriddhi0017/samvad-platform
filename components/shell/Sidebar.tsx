@@ -10,10 +10,12 @@ import {
   Radio,
   Sparkles,
   ScrollText,
+  FlaskConical,
   type LucideIcon,
 } from "lucide-react";
 
 export type ViewKey =
+  | "playground"
   | "overview"
   | "network"
   | "coordination"
@@ -24,6 +26,7 @@ export type ViewKey =
   | "audit";
 
 export const NAV: { key: ViewKey; label: string; icon: LucideIcon; group: string }[] = [
+  { key: "playground", label: "Playground", icon: FlaskConical, group: "Demo" },
   { key: "overview", label: "Overview", icon: LayoutDashboard, group: "Analyze" },
   { key: "network", label: "Influence Network", icon: Share2, group: "Analyze" },
   { key: "coordination", label: "Coordination", icon: ShieldAlert, group: "Analyze" },

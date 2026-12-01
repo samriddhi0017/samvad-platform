@@ -100,6 +100,10 @@ export interface ClusterSummary {
   content_similarity: number;
   avg_bot_score: number;
   verdict: string;
+  /** Posts per platform in the cluster. */
+  platforms?: Record<string, number>;
+  /** Every post is from the seeded synthetic `demo` scenario (not real accounts). */
+  synthetic?: boolean;
 }
 export interface ClustersResponse {
   clusters: ClusterSummary[];
@@ -187,6 +191,14 @@ export interface AgentStep {
   label: string;
   tool: string | null;
   detail: string | null;
+  /** Streamed runs only: ms since the question reached the API when this step was recorded. */
+  elapsed_ms?: number;
+}
+/** Which posts an answer covers: the question's topic, the previous topic, the dashboard scope, or all. */
+export interface AgentScope {
+  keywords: string[];
+  source: "question" | "previous" | "dashboard" | "all";
+  matching_posts: number;
 }
 export interface AgentResponse {
   question: string;
@@ -195,16 +207,94 @@ export interface AgentResponse {
   evidence: { tool: string; data: Record<string, unknown> }[];
   steps: AgentStep[];
   note: string;
+  scope?: AgentScope | null;
 }
-export async function askAgent(question: string): Promise<AgentResponse> {
+/**
+ * Ask SAMVAD. `scope` is the dashboard scope; `contextKeywords` is the previous question's topic,
+ * so a follow-up like "who started this narrative?" stays on it.
+ */
+export async function askAgent(
+  question: string,
+  scope?: Scope,
+  contextKeywords: string[] = [],
+): Promise<AgentResponse> {
   const res = await fetch(`${API_BASE_URL}/agent/query`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     cache: "no-store",
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({
+      question,
+      keywords: scope?.keywords ?? [],
+      languages: scope?.languages ?? [],
+      time_from: scope?.timeFrom ?? null,
+      time_to: scope?.timeTo ?? null,
+      context_keywords: contextKeywords,
+    }),
   });
   if (!res.ok) throw new Error(`agent query failed: ${res.status}`);
   return res.json() as Promise<AgentResponse>;
+}
+
+/**
+ * Ask SAMVAD with the live trace: POST /agent/query/stream sends each step the moment the agent
+ * records it (Server-Sent Events), then the final answer. `onStep` runs once per real step.
+ */
+export async function askAgentStream(
+  question: string,
+  scope: Scope | undefined,
+  contextKeywords: string[],
+  onStep: (step: AgentStep) => void,
+  signal?: AbortSignal,
+): Promise<AgentResponse & { elapsed_ms: number }> {
+  const res = await fetch(`${API_BASE_URL}/agent/query/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    cache: "no-store",
+    signal,
+    body: JSON.stringify({
+      question,
+      keywords: scope?.keywords ?? [],
+      languages: scope?.languages ?? [],
+      time_from: scope?.timeFrom ?? null,
+      time_to: scope?.timeTo ?? null,
+      context_keywords: contextKeywords,
+    }),
+  });
+  if (!res.ok || !res.body) throw new Error(`agent query failed: ${res.status}`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const handle = (block: string): (AgentResponse & { elapsed_ms: number }) | null => {
+    const data = block
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(l.startsWith("data: ") ? 6 : 5))
+      .join("\n");
+    if (!data) return null;
+    const e = JSON.parse(data) as
+      | { type: "step"; step: AgentStep; elapsed_ms: number }
+      | { type: "answer"; response: AgentResponse; elapsed_ms: number }
+      | { type: "error"; message: string };
+    if (e.type === "step") onStep({ ...e.step, elapsed_ms: e.elapsed_ms });
+    else if (e.type === "error") throw new Error(e.message);
+    else return { ...e.response, elapsed_ms: e.elapsed_ms };
+    return null;
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+    let cut = buffer.indexOf("\n\n");
+    while (cut !== -1) {
+      const final = handle(buffer.slice(0, cut));
+      buffer = buffer.slice(cut + 2);
+      if (final) return final;
+      cut = buffer.indexOf("\n\n");
+    }
+  }
+  const final = handle(buffer + decoder.decode());
+  if (final) return final;
+  throw new Error("the answer stream ended early (the API may have restarted)");
 }
 
 // ---- Influence graph (real nodes + edges) ----
@@ -231,7 +321,7 @@ export interface GraphResponse {
 export const getGraph = (scope?: Scope) =>
   getJSON<GraphResponse>(`/graph?${qs(scopeParams(scope))}`);
 
-// ---- Posts feed (real collected posts from real accounts) ----
+// ---- Posts feed (collected posts, plus the labelled synthetic `demo` set) ----
 
 export interface Post {
   post_uid: string;
@@ -253,6 +343,8 @@ export interface Post {
 export interface PostPage {
   items: Post[];
   total: number;
+  /** Stored posts per platform (unfiltered). */
+  by_platform?: Record<string, number>;
 }
 export const getPosts = (limit = 40, platform?: string) =>
   getJSON<PostPage>(`/posts?limit=${limit}${platform ? `&platform=${platform}` : ""}`);
@@ -286,6 +378,8 @@ export interface CollectorHealth {
   platform: string;
   available: boolean;
   detail: string | null;
+  /** ready | needs_key | unreachable (scraper bridge down) | synthetic (the demo generator). */
+  status?: "ready" | "needs_key" | "unreachable" | "synthetic";
 }
 export interface CollectorHealthResponse {
   connectors: CollectorHealth[];

@@ -72,6 +72,7 @@ export function ClusterDetailModal({ id, onClose }: { id: string; onClose: () =>
               <div className="flex items-center gap-2">
                 <h3 className="font-mono text-sm font-semibold text-[color:var(--fg)]">{id}</h3>
                 {detail && <Badge tone="rose">{detail.verdict}</Badge>}
+                {detail?.synthetic && <Badge tone="amber">synthetic demo data</Badge>}
               </div>
               <p className="mt-0.5 text-xs text-[color:var(--muted)]">Coordinated-cluster evidence · flagged for human review</p>
             </div>
@@ -96,6 +97,11 @@ export function ClusterDetailModal({ id, onClose }: { id: string; onClose: () =>
 
           {detail && (
             <div className="space-y-5">
+              {detail.synthetic && (
+                <p className="rounded-xl border border-[color:var(--amber)]/30 bg-[color:var(--amber)]/[0.07] px-3 py-2 text-xs leading-relaxed text-[color:var(--fg)]">
+                  Every post in this cluster is from SAMVAD&apos;s synthetic demo scenario (platform &quot;demo&quot;): generated test accounts seeded to validate the detector, not real accounts.
+                </p>
+              )}
               {/* scores */}
               <div className="flex items-center gap-5 rounded-2xl bg-[color:var(--panel)] p-4 ring-1 ring-[color:var(--line)]">
                 <RadialGauge value={detail.coordination_score} color="var(--rose)" label={detail.coordination_score.toFixed(2)} sublabel="score" size={76} />

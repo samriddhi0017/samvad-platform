@@ -20,8 +20,9 @@ import { CoordinationPanel } from "@/components/viz/CoordinationPanel";
 import { DemographicsPanel } from "@/components/viz/DemographicsPanel";
 import { LiveFeed } from "@/components/viz/LiveFeed";
 import { AuditLog } from "@/components/viz/AuditLog";
+import { Playground } from "@/components/playground/Playground";
 import { TimelineReplay, computeFrame } from "@/components/viz/TimelineReplay";
-import { communityColor } from "@/lib/utils";
+import { communityColor, platformLabel, SYNTHETIC_PLATFORM } from "@/lib/utils";
 import {
   Activity,
   BarChart3,
@@ -36,12 +37,13 @@ import {
 } from "lucide-react";
 
 const TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
+  playground: { title: "Playground", subtitle: "Paste a post link or a topic and watch the full analysis pipeline run live, stage by stage." },
   overview: { title: "Overview", subtitle: "Fused intelligence across sentiment, trends, influence and coordination." },
-  network: { title: "Influence Network", subtitle: "Real accounts as nodes, interactions as edges. Coordinated clusters ringed in red." },
+  network: { title: "Influence Network", subtitle: "Accounts as nodes (collected + labelled synthetic demo set), interactions as edges." },
   coordination: { title: "Coordination Detection", subtitle: "Clusters flagged by synchrony, near-duplicate content and bot signals — with confidence." },
   trends: { title: "Trends & Sentiment", subtitle: "How the conversation feels and what is rising over time." },
   demographics: { title: "Demographics", subtitle: "Aggregate, anonymized cohort profile — never individual." },
-  feed: { title: "Live Feed", subtitle: "Posts collected from real accounts across connected platforms." },
+  feed: { title: "Live Feed", subtitle: "Posts collected from public sources, plus the labelled synthetic demo set." },
   ask: { title: "Ask SAMVAD", subtitle: "Query the data in plain language. Read-only and audited." },
   audit: { title: "Audit Log", subtitle: "Every query recorded in a tamper-evident hash chain." },
 };
@@ -87,15 +89,18 @@ export function Dashboard() {
           </div>
         </header>
 
-        <div className="mb-5">
-          <ScopeBar />
-        </div>
+        {view !== "playground" && (
+          <div className="mb-5">
+            <ScopeBar />
+          </div>
+        )}
 
         {error && (
           <div className="glass mb-4 border-[color:var(--rose)]/30 p-3 text-sm text-[color:var(--rose)]">{error}</div>
         )}
 
         <div key={view} className="animate-fade-up space-y-5">
+          {view === "playground" && <Playground onOpenAudit={() => setView("audit")} />}
           {view === "overview" && <Overview data={data} loading={loading} clusterUids={clusterUids} onSelectCluster={setCluster} />}
           {view === "network" && (
             <NetworkView data={data} clusterUids={clusterUids} activeUids={activeUids} scrub={scrub} setScrub={setScrub} />
@@ -170,7 +175,7 @@ function Overview({
 
       <div className="grid gap-5 xl:grid-cols-2">
         <GlassCard>
-          <CardHeader title="Sentiment over time" subtitle="Polarity & volume" icon={<BarChart3 size={17} />} />
+          <CardHeader title="Sentiment over time" subtitle="Daily polarity & volume" icon={<BarChart3 size={17} />} />
           <CardBody>
             {loading && !data.sentiment ? <Loading /> : data.sentiment && data.sentiment.points.length ? (
               <SentimentChart data={data.sentiment} />
@@ -191,16 +196,29 @@ function Overview({
   );
 }
 
+const LEGEND_MAX = 8;
+
 function CommunityLegend({ data }: { data: D }) {
-  const comms = Array.from(new Set((data.graph?.nodes ?? []).map((n) => n.community))).filter((c) => c >= 0).sort((a, b) => a - b);
+  // Largest communities first; the long tail (single publishers, lone commenters) is summarised.
+  const sizes = new Map<number, number>();
+  for (const n of data.graph?.nodes ?? []) {
+    if (n.community >= 0) sizes.set(n.community, (sizes.get(n.community) ?? 0) + 1);
+  }
+  const comms = Array.from(sizes.entries()).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
   if (comms.length === 0) return null;
+  const rest = comms.slice(LEGEND_MAX);
   return (
     <div className="flex flex-wrap gap-2">
-      {comms.map((c) => (
+      {comms.slice(0, LEGEND_MAX).map(([c, n]) => (
         <span key={c} className="chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] text-[color:var(--muted)]">
-          <span className="h-2 w-2 rounded-full" style={{ background: communityColor(c) }} /> Community {c}
+          <span className="h-2 w-2 rounded-full" style={{ background: communityColor(c) }} /> Community {c} · {n}
         </span>
       ))}
+      {rest.length > 0 && (
+        <span className="chip inline-flex items-center rounded-full px-2.5 py-1 text-[11px] text-[color:var(--muted)]">
+          +{rest.length} smaller communities ({rest.reduce((a, [, n]) => a + n, 0)} accounts)
+        </span>
+      )}
       <span className="chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] text-[color:var(--muted)]">
         <span className="h-2 w-2 rounded-full ring-1 ring-[color:var(--rose)]" style={{ background: "transparent" }} /> coordinated
       </span>
@@ -301,7 +319,7 @@ function TrendsView({ data }: { data: D }) {
   return (
     <div className="space-y-5">
       <GlassCard>
-        <CardHeader title="Sentiment over time" subtitle="Polarity line with volume bars" icon={<BarChart3 size={17} />} />
+        <CardHeader title="Sentiment over time" subtitle="Daily polarity line with volume bars · one point per day with posts" icon={<BarChart3 size={17} />} />
         <CardBody>{data.sentiment && data.sentiment.points.length ? <SentimentChart data={data.sentiment} /> : <EmptyState />}</CardBody>
       </GlassCard>
       <div className="grid gap-5 xl:grid-cols-2">
@@ -310,7 +328,7 @@ function TrendsView({ data }: { data: D }) {
           <CardBody>{data.trends && data.trends.topics.length ? <TrendsPanel data={data.trends} /> : <EmptyState />}</CardBody>
         </GlassCard>
         <GlassCard>
-          <CardHeader title="Emotion mix" subtitle="Aggregate across scope" icon={<Sparkles size={17} />} />
+          <CardHeader title="Emotion mix" subtitle="Emotion & stance labels (problem-statement taxonomy) · aggregate across scope" icon={<Sparkles size={17} />} />
           <CardBody>
             {emotions.length ? (
               <div className="space-y-2.5">
@@ -343,29 +361,60 @@ function DemographicsView({ data }: { data: D }) {
   );
 }
 
+const SOURCE_STATUS: Record<string, { label: string; color: string }> = {
+  ready: { label: "ready", color: "var(--emerald)" },
+  needs_key: { label: "needs setup", color: "#66708c" },
+  unreachable: { label: "scraper offline", color: "var(--rose)" },
+  synthetic: { label: "synthetic (not live)", color: "var(--amber)" },
+};
+
 function FeedView({ data }: { data: D }) {
+  const total = data.posts?.total ?? 0;
+  const demo = data.posts?.by_platform?.[SYNTHETIC_PLATFORM] ?? 0;
+  const scraper = data.sources?.scraper;
   return (
     <div className="grid gap-5 xl:grid-cols-3">
       <GlassCard className="xl:col-span-2">
-        <CardHeader title="Collected posts" subtitle={`${data.posts?.total ?? 0} posts from real accounts`} icon={<Radio size={17} />} />
+        <CardHeader title="Collected posts" subtitle={
+            demo
+              ? `${total - demo} collected posts + ${demo} synthetic demo posts`
+              : `${total} collected posts`
+          } icon={<Radio size={17} />} />
         <CardBody className="max-h-[70vh] overflow-y-auto">
           {data.posts ? <LiveFeed posts={data.posts.items} /> : <EmptyState />}
         </CardBody>
       </GlassCard>
       <GlassCard>
-        <CardHeader title="Source health" subtitle="Connector status" icon={<Activity size={17} />} />
+        <CardHeader title="Source health" subtitle="Connector status, checked live" icon={<Activity size={17} />} />
         <CardBody>
           {data.sources ? (
             <div className="space-y-1.5">
-              {data.sources.connectors.map((c) => (
-                <div key={c.platform} className="flex items-center justify-between rounded-lg bg-[color:var(--panel)] px-3 py-2 ring-1 ring-[color:var(--line)]">
-                  <span className="text-sm capitalize text-[color:var(--fg)]">{c.platform}</span>
-                  <span className={`inline-flex items-center gap-1.5 text-xs ${c.available ? "text-[color:var(--emerald)]" : "text-[color:var(--muted)]"}`}>
-                    <span className="h-2 w-2 rounded-full" style={{ background: c.available ? "var(--emerald)" : "#66708c" }} />
-                    {c.available ? "ready" : "needs key"}
-                  </span>
-                </div>
-              ))}
+              {data.sources.connectors.map((c) => {
+                const st = SOURCE_STATUS[c.status ?? (c.available ? "ready" : "needs_key")] ?? SOURCE_STATUS.needs_key;
+                return (
+                  <div
+                    key={c.platform}
+                    title={c.detail ?? undefined}
+                    className="flex items-center justify-between rounded-lg bg-[color:var(--panel)] px-3 py-2 ring-1 ring-[color:var(--line)]"
+                  >
+                    <span className="text-sm text-[color:var(--fg)]">{platformLabel(c.platform)}</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: st.color }}>
+                      <span className="h-2 w-2 rounded-full" style={{ background: st.color }} />
+                      {st.label}
+                    </span>
+                  </div>
+                );
+              })}
+              {scraper?.enabled && (
+                <p className="pt-1.5 text-[11px] leading-relaxed text-[color:var(--muted)]">
+                  X, Instagram and YouTube collect through the host scraper bridge
+                  {scraper.reachable ? ", which is reachable." : ", which is not reachable right now, so they are paused."}
+                </p>
+              )}
+              <p className="pt-1 text-[11px] leading-relaxed text-[color:var(--muted)]">
+                These are the continuous background collectors. The Playground fetches a pasted link or
+                topic on demand through its own methods, named on each stage card.
+              </p>
             </div>
           ) : <EmptyState />}
         </CardBody>

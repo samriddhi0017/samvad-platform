@@ -66,11 +66,14 @@ const EMPTY: DashboardData = {
 
 const DashboardContext = createContext<Ctx | null>(null);
 
+// Same rule as the API scope (backend/app/services/scope.py): the keyword must start a word.
 function matchesKeywords(text: string | null, keywords: string[]): boolean {
   if (keywords.length === 0) return true;
   if (!text) return false;
-  const lower = text.toLowerCase();
-  return keywords.some((k) => lower.includes(k.toLowerCase()));
+  return keywords.some((k) => {
+    const esc = k.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^a-z0-9])${esc}`, "i").test(text);
+  });
 }
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
@@ -106,7 +109,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         posts,
         sources,
       ] = await Promise.all([
-        settle(getSentiment("hour", scope)),
+        // Daily buckets: hourly buckets over months of data are too sparse/noisy to read.
+        settle(getSentiment("day", scope)),
         settle(getGraph(scope)),
         settle(getInfluencers(12, scope)),
         settle(getClusters(scope)),

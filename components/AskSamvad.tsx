@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { askAgent, type AgentResponse, type AgentStep } from "@/lib/api";
+import { askAgentStream, type AgentResponse, type AgentStep } from "@/lib/api";
+import { useDashboard } from "@/components/DataProvider";
 import {
   Sparkles,
   CornerDownLeft,
@@ -34,61 +35,44 @@ const STEP_VERB = {
   chat: "Responding",
 } as const;
 
-// Feels-live pacing: reveal steps one at a time even though the API returns them at once.
-const STEP_DELAY_MS = 550;
-
-export default function AskSamvad({ compact = false }: { compact?: boolean }) {
+// `compact` (Overview) and the full Ask view render the same live trace and answer.
+export default function AskSamvad(_props: { compact?: boolean }) {
   const [q, setQ] = useState("");
-  const [answer, setAnswer] = useState<AgentResponse | null>(null);
-  const [steps, setSteps] = useState<AgentStep[]>([]);
-  const [revealed, setRevealed] = useState(0); // how many steps are shown so far
-  const [running, setRunning] = useState(false); // agent thinking / streaming steps
+  const [answer, setAnswer] = useState<(AgentResponse & { elapsed_ms: number }) | null>(null);
+  const [steps, setSteps] = useState<AgentStep[]>([]); // real steps, appended as the API streams them
+  const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const { scope } = useDashboard();
+  // Topic of the last question that named one, so "who started this narrative?" follows it.
+  const topic = useRef<string[]>([]);
 
-  const clearTimers = () => {
-    timers.current.forEach(clearTimeout);
-    timers.current = [];
-  };
-  useEffect(() => clearTimers, []);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const ask = async (question: string) => {
     if (!question.trim() || running) return;
-    clearTimers();
+    const ctl = new AbortController();
+    abortRef.current = ctl;
     setRunning(true);
     setError(null);
     setAnswer(null);
     setSteps([]);
-    setRevealed(0);
     try {
-      const res = await askAgent(question);
-      const trace = res.steps ?? [];
-      setSteps(trace);
-      if (trace.length === 0) {
-        setAnswer(res);
-        setRunning(false);
-        return;
+      const res = await askAgentStream(
+        question,
+        scope,
+        topic.current,
+        (step) => setSteps((prev) => [...prev, step]),
+        ctl.signal,
+      );
+      if (res.scope && (res.scope.source === "question" || res.scope.source === "previous")) {
+        topic.current = res.scope.keywords;
       }
-      // Stage the reveal so it reads like an agent working through its plan.
-      trace.forEach((_, i) => {
-        timers.current.push(
-          setTimeout(() => {
-            setRevealed(i + 1);
-            if (i === trace.length - 1) {
-              // final answer lands just after the last step appears
-              timers.current.push(
-                setTimeout(() => {
-                  setAnswer(res);
-                  setRunning(false);
-                }, STEP_DELAY_MS),
-              );
-            }
-          }, STEP_DELAY_MS * i),
-        );
-      });
+      setAnswer(res);
     } catch (e) {
-      setError(String(e));
-      setRunning(false);
+      if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (abortRef.current === ctl) setRunning(false);
     }
   };
 
@@ -142,7 +126,7 @@ export default function AskSamvad({ compact = false }: { compact?: boolean }) {
       {error && <p className="mt-3 text-sm text-[color:var(--rose)]">{error}</p>}
 
       {/* Live agent step timeline */}
-      {showTrace && !compact && (
+      {showTrace && (
         <div className="glass mt-3 animate-fade-up p-4">
           <div className="mb-3 flex items-center gap-2">
             <span className="text-[10px] font-medium uppercase tracking-wide text-[color:var(--muted)]">
@@ -153,29 +137,22 @@ export default function AskSamvad({ compact = false }: { compact?: boolean }) {
             )}
           </div>
           <ol className="relative ml-1 space-y-3 border-l border-[color:var(--line)] pl-4">
-            {steps.slice(0, revealed).map((step, i) => {
+            {steps.map((step, i) => {
               const Icon = STEP_ICON[step.kind] ?? Wrench;
-              const isLast = i === revealed - 1;
-              const pending = running && isLast;
               return (
-                <li key={i} className="animate-fade-up">
-                  <span
-                    className={`absolute -left-[9px] flex h-4 w-4 items-center justify-center rounded-full ${
-                      pending
-                        ? "bg-[color:var(--accent)]"
-                        : "bg-[color:var(--emerald)]"
-                    }`}
-                  >
-                    {pending ? (
-                      <span className="spin-slow inline-block h-2 w-2 rounded-full border-2 border-black/30 border-t-black" />
-                    ) : (
-                      <Check size={10} className="text-black" />
-                    )}
+                <li key={i} className="relative animate-fade-up">
+                  <span className="absolute -left-[25px] top-0 flex h-4 w-4 items-center justify-center rounded-full bg-[color:var(--emerald)]">
+                    <Check size={10} className="text-black" />
                   </span>
                   <div className="flex items-start gap-2">
                     <Icon size={13} className="mt-0.5 shrink-0 text-[color:var(--accent)]" />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="text-xs font-medium text-[color:var(--fg)]">
+                        {step.elapsed_ms != null && (
+                          <span className="float-right ml-2 tabular-nums text-[10px] font-normal text-[color:var(--muted)]">
+                            {(step.elapsed_ms / 1000).toFixed(1)} s
+                          </span>
+                        )}
                         <span className="text-[color:var(--muted)]">
                           {STEP_VERB[step.kind]}
                           {step.tool ? ` · ${step.tool}` : ""}:
@@ -192,9 +169,12 @@ export default function AskSamvad({ compact = false }: { compact?: boolean }) {
                 </li>
               );
             })}
-            {running && revealed === 0 && (
-              <li className="animate-fade-up text-xs text-[color:var(--muted)]">
-                Interpreting your question…
+            {running && (
+              <li className="relative animate-fade-up text-xs text-[color:var(--muted)]">
+                <span className="absolute -left-[25px] top-0 flex h-4 w-4 items-center justify-center rounded-full bg-[color:var(--accent)]">
+                  <span className="spin-slow inline-block h-2 w-2 rounded-full border-2 border-black/30 border-t-black" />
+                </span>
+                {steps.length === 0 ? "Interpreting your question…" : "Working on the next step…"}
               </li>
             )}
           </ol>
@@ -202,8 +182,8 @@ export default function AskSamvad({ compact = false }: { compact?: boolean }) {
       )}
 
       {/* Final grounded answer */}
-      {answer && !compact && (
-        <div className="glass mt-3 animate-fade-up p-4">
+      {answer && (
+        <div className="glass mt-3 animate-fade-up p-4" data-testid="ask-answer">
           <p className="text-sm leading-relaxed text-[color:var(--fg)]">{answer.answer}</p>
           {answer.tools_used.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -217,7 +197,9 @@ export default function AskSamvad({ compact = false }: { compact?: boolean }) {
               ))}
             </div>
           )}
-          {answer.note && <p className="mt-2 text-xs text-[color:var(--muted)]">{answer.note}</p>}
+          <p className="mt-2 text-xs text-[color:var(--muted)]">
+            {answer.note} Answered in {(answer.elapsed_ms / 1000).toFixed(1)} s.
+          </p>
         </div>
       )}
     </div>

@@ -16,6 +16,29 @@ export function compact(n: number): string {
   return Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 }
 
+/** The demo connector's seeded synthetic test scenario: a source, but never live or real. */
+export const SYNTHETIC_PLATFORM = "demo";
+
+const PLATFORM_LABELS: Record<string, string> = {
+  youtube: "YouTube",
+  rss: "RSS",
+  x: "X",
+  instagram: "Instagram",
+  telegram: "Telegram",
+  bluesky: "Bluesky",
+  reddit: "Reddit",
+  facebook: "Facebook",
+  demo: "Demo",
+};
+/** Proper-cased platform name ("rss" → "RSS", "youtube" → "YouTube"). */
+export function platformLabel(platform: string): string {
+  return PLATFORM_LABELS[platform] ?? platform;
+}
+/** Display name for a platform id; the synthetic demo source is always labelled as such. */
+export function platformName(platform: string): string {
+  return platform === SYNTHETIC_PLATFORM ? "Demo (synthetic)" : platformLabel(platform);
+}
+
 /** Deterministic vivid color for a community id (glass-friendly palette). */
 const COMMUNITY_COLORS = [
   "#7c8bff", // indigo
@@ -39,13 +62,14 @@ export function sentimentColor(polarity: number): string {
   return "#8b93a7";
 }
 
-/** Format an ISO timestamp compactly. */
+/** Format an ISO timestamp compactly; the year is shown when it is not the current one. */
 export function fmtTime(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
   return d.toLocaleString("en-GB", {
     day: "2-digit",
     month: "short",
+    ...(d.getFullYear() !== new Date().getFullYear() ? { year: "2-digit" as const } : {}),
     hour: "2-digit",
     minute: "2-digit",
   });

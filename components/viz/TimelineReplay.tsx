@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { TimelineResponse } from "@/lib/api";
-import { fmtTime } from "@/lib/utils";
+import { fmtTime, platformName } from "@/lib/utils";
 import { Pause, Play } from "lucide-react";
 
 export interface Frame {
@@ -98,7 +98,7 @@ export function TimelineReplay({
                   title={o.text}
                 >
                   {i === 0 && <span className="pulse-dot text-[color:var(--emerald)]">●</span>}
-                  <span className="font-semibold text-[color:var(--fg)]">{o.platform}</span>
+                  <span className="font-semibold text-[color:var(--fg)]">{platformName(o.platform)}</span>
                   <span className="font-mono text-[10px] text-[color:var(--muted)]">{fmtTime(o.ts)}</span>
                 </span>
               </span>

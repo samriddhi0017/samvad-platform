@@ -14,7 +14,7 @@ const PLATFORM_STYLE: Record<string, { color: string; label: string }> = {
   instagram: { color: "#a577ff", label: "Instagram" },
   facebook: { color: "#7c8bff", label: "Facebook" },
   x: { color: "#eef1fb", label: "X" },
-  demo: { color: "#8b93a7", label: "Demo" },
+  demo: { color: "#8b93a7", label: "Demo (synthetic)" },
 };
 
 function Eng({ icon, value }: { icon: React.ReactNode; value?: number }) {
@@ -36,9 +36,12 @@ export function LiveFeed({ posts, limit }: { posts: Post[]; limit?: number }) {
       {rows.map((p, i) => {
         const style = PLATFORM_STYLE[p.platform] ?? { color: "#8b93a7", label: p.platform };
         const eng = p.engagement ?? {};
+        // RSS feeds carry no likes/shares/views: show counts only when the source reported some.
+        const hasEng = Object.values(eng).some((v) => typeof v === "number" && v > 0);
         return (
           <div
-            key={p.post_uid}
+            // RSS re-publishes store the same post_uid with a new created_at (PK is both).
+            key={p.created_at ? `${p.post_uid}-${p.created_at}` : `${p.post_uid}-${i}`}
             className="rounded-2xl border border-[color:var(--line)] bg-[color:var(--panel)] p-3.5 transition hover:bg-[color:var(--panel-2)]"
             style={{ animation: `fadeUp 0.4s ${Math.min(i * 0.03, 0.4)}s both` }}
           >
@@ -101,10 +104,16 @@ export function LiveFeed({ posts, limit }: { posts: Post[]; limit?: number }) {
                 </div>
               )}
             <div className="mt-2 flex items-center gap-4 text-[11px]">
-              <Eng icon={<Heart size={12} />} value={eng.likes ?? eng.reactions} />
-              <Eng icon={<Repeat2 size={12} />} value={eng.reposts ?? eng.retweets ?? eng.shares} />
-              <Eng icon={<MessageCircle size={12} />} value={eng.comments ?? eng.replies} />
-              <Eng icon={<Send size={12} />} value={eng.views} />
+              {hasEng ? (
+                <>
+                  <Eng icon={<Heart size={12} />} value={eng.likes ?? eng.reactions} />
+                  <Eng icon={<Repeat2 size={12} />} value={eng.reposts ?? eng.retweets ?? eng.shares} />
+                  <Eng icon={<MessageCircle size={12} />} value={eng.comments ?? eng.replies} />
+                  <Eng icon={<Send size={12} />} value={eng.views} />
+                </>
+              ) : (
+                <span className="text-[10px] text-[color:var(--muted)]">no engagement counts from this source</span>
+              )}
               {p.source_url && (
                 <a
                   href={p.source_url}

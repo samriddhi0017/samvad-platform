@@ -5,8 +5,22 @@ import type { SentimentTimeseries } from "@/lib/api";
 import { fmtTime, sentimentColor } from "@/lib/utils";
 
 const W = 640;
-const H = 240;
-const PAD = { l: 10, r: 10, t: 16, b: 8 };
+const H = 262;
+const PAD = { l: 10, r: 10, t: 16, b: 30 }; // bottom band holds the date axis
+const AXIS_TICKS = 6;
+
+/** Bucket label: a calendar date for daily buckets (UTC, as bucketed), else date + time. */
+function fmtBucket(iso: string, interval: string, withYear: boolean): string {
+  if (interval !== "day") return fmtTime(iso);
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(withYear ? { year: "2-digit" } : {}),
+    timeZone: "UTC",
+  });
+}
 const POL_H = 150; // polarity band height
 const VOL_H = 44; // volume band height at the bottom
 
@@ -66,15 +80,29 @@ export function SentimentChart({ data }: { data: SentimentTimeseries }) {
       color: sentimentColor(p.avg_polarity),
     }));
 
-    return { xs, ys, line, area, bars, zeroY, volBase, iw };
-  }, [pts]);
+    // Date axis: evenly spaced ticks over the plotted buckets (always first and last).
+    const n = Math.min(AXIS_TICKS, pts.length);
+    const tickIdx =
+      n <= 1 ? [0] : Array.from(new Set(Array.from({ length: n }, (_, i) => Math.round((i * (pts.length - 1)) / (n - 1)))));
+    const years = new Set(pts.map((p) => new Date(p.bucket).getUTCFullYear()));
+    const withYear = years.size > 1;
+    const ticks = tickIdx.map((i) => ({
+      x: xs(i),
+      label: fmtBucket(pts[i].bucket, data.interval, withYear),
+      anchor: (tickIdx.length > 1 && i === 0 ? "start" : i === pts.length - 1 && tickIdx.length > 1 ? "end" : "middle") as
+        | "start"
+        | "middle"
+        | "end",
+    }));
+    return { xs, ys, line, area, bars, zeroY, volBase, iw, ticks, withYear };
+  }, [pts, data.interval]);
 
   if (!geom) return null;
   const bw = Math.max(2, geom.iw / pts.length - 2.5);
 
   return (
     <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: 240 }} onMouseLeave={() => setHoverIdx(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H }} onMouseLeave={() => setHoverIdx(null)}>
         <defs>
           <linearGradient id="sentArea" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.42" />
@@ -107,7 +135,17 @@ export function SentimentChart({ data }: { data: SentimentTimeseries }) {
             opacity={hoverIdx === i ? 0.95 : 0.5}
           />
         ))}
-        <text x={PAD.l} y={geom.volBase} fontSize="9" fill="var(--muted)">volume</text>
+        <text x={PAD.l} y={geom.volBase - VOL_H - 2} fontSize="9" fill="var(--muted)">volume</text>
+        {/* date axis */}
+        <line x1={PAD.l} x2={W - PAD.r} y1={geom.volBase + 1} y2={geom.volBase + 1} stroke="var(--line-strong)" />
+        {geom.ticks.map((t) => (
+          <g key={t.x}>
+            <line x1={t.x} x2={t.x} y1={geom.volBase + 1} y2={geom.volBase + 5} stroke="var(--line-strong)" />
+            <text x={t.x} y={H - 9} fontSize="10" textAnchor={t.anchor} fill="var(--muted)">
+              {t.label}
+            </text>
+          </g>
+        ))}
 
         {/* hover targets */}
         {pts.map((p, i) => (
@@ -125,7 +163,7 @@ export function SentimentChart({ data }: { data: SentimentTimeseries }) {
 
       {hoverIdx !== null && pts[hoverIdx] && (
         <div className="pointer-events-none absolute right-3 top-2 rounded-lg px-3 py-1.5 text-[11px] chip">
-          <div className="text-[color:var(--fg)]">{fmtTime(pts[hoverIdx].bucket)}</div>
+          <div className="text-[color:var(--fg)]">{fmtBucket(pts[hoverIdx].bucket, data.interval, geom.withYear)}</div>
           <div className="text-[color:var(--muted)]">
             polarity <span style={{ color: sentimentColor(pts[hoverIdx].avg_polarity) }}>{pts[hoverIdx].avg_polarity.toFixed(2)}</span> · vol{" "}
             <span className="text-[color:var(--fg)]">{pts[hoverIdx].count}</span>

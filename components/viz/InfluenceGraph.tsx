@@ -36,6 +36,9 @@ const WIDTH = 900;
 const HEIGHT = 560;
 const MIN_K = 0.3;
 const MAX_K = 6;
+const FIT_PAD = 28; // viewBox units kept free around the fitted graph
+const FIT_MAX_K = 2.5; // don't blow a tiny graph up to fill the panel
+const FIT_MS = 500;
 
 function buildSim(nodes: GraphNode[], edges: GraphEdge[]) {
   const prs = nodes.map((n) => n.pagerank);
@@ -103,21 +106,79 @@ export function InfluenceGraph({
     () => buildSim(nodes, edges),
     [nodes, edges],
   );
+  const hasNodes = nodes.length > 0;
 
-  // Drive the live simulation with an animation loop; reheat on data change.
+  // Latest transform for the fit tween; set once the user zooms/pans so auto-fit leaves it alone.
+  const transformRef = useRef(transform);
+  useEffect(() => {
+    transformRef.current = transform;
+  }, [transform]);
+  const userMoved = useRef(false);
+  const tweenRaf = useRef(0);
+
+  /** Transform that frames every node (plus its cluster ring) inside the viewBox. */
+  const fitTransform = useCallback((): Transform => {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const n of simNodes) {
+      const r = n.r + 7;
+      x0 = Math.min(x0, (n.x ?? 0) - r);
+      y0 = Math.min(y0, (n.y ?? 0) - r);
+      x1 = Math.max(x1, (n.x ?? 0) + r);
+      y1 = Math.max(y1, (n.y ?? 0) + r);
+    }
+    if (!Number.isFinite(x0)) return { k: 1, x: 0, y: 0 };
+    const k = Math.max(
+      MIN_K,
+      Math.min(FIT_MAX_K, (WIDTH - 2 * FIT_PAD) / Math.max(1, x1 - x0), (HEIGHT - 2 * FIT_PAD) / Math.max(1, y1 - y0)),
+    );
+    return { k, x: WIDTH / 2 - (k * (x0 + x1)) / 2, y: HEIGHT / 2 - (k * (y0 + y1)) / 2 };
+  }, [simNodes]);
+
+  const animateTo = useCallback((target: Transform) => {
+    cancelAnimationFrame(tweenRaf.current);
+    const from = transformRef.current;
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / FIT_MS);
+      const e = 1 - Math.pow(1 - t, 3); // ease-out cubic
+      setTransform({
+        k: from.k + (target.k - from.k) * e,
+        x: from.x + (target.x - from.x) * e,
+        y: from.y + (target.y - from.y) * e,
+      });
+      if (t < 1) tweenRaf.current = requestAnimationFrame(step);
+    };
+    tweenRaf.current = requestAnimationFrame(step);
+  }, []);
+
+  // Drive the live simulation with an animation loop; reheat on data change. Once the layout
+  // settles, fit it to the panel (unless the user already zoomed or panned).
   useEffect(() => {
     const s: Simulation<SimNode, SimLink> = sim;
+    userMoved.current = false;
+    // A remount (React strict mode runs effects twice in dev) finds the timer stopped by the
+    // previous cleanup: restart it, or the nodes stay frozen at their initial positions.
+    if (s.alpha() > s.alphaMin()) s.restart();
     let raf = 0;
     const loop = () => {
       setFrame((f) => f + 1);
-      if (s.alpha() > s.alphaMin()) raf = requestAnimationFrame(loop);
+      if (s.alpha() > s.alphaMin()) {
+        // Keep the expanding layout framed while it settles (a large graph takes 10-20 s), so
+        // nodes are never clipped at the panel edges.
+        if (!userMoved.current && !drag.current) setTransform(fitTransform());
+        raf = requestAnimationFrame(loop);
+      } else if (!userMoved.current) animateTo(fitTransform());
     };
     raf = requestAnimationFrame(loop);
     return () => {
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(tweenRaf.current);
       s.stop();
     };
-  }, [sim]);
+  }, [sim, animateTo, fitTransform]);
 
   // ----- coordinate helpers (screen px -> world/sim coords) -----
   const toWorld = useCallback(
@@ -132,11 +193,15 @@ export function InfluenceGraph({
   );
 
   // ----- zoom (wheel, anchored at cursor) -----
+  // A native non-passive listener: React's onWheel is passive, so preventDefault() there fails
+  // (console error) and the page scrolls while zooming.
   const onWheel = useCallback(
-    (e: React.WheelEvent) => {
+    (e: WheelEvent) => {
       e.preventDefault();
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect) return;
+      userMoved.current = true;
+      cancelAnimationFrame(tweenRaf.current);
       const px = ((e.clientX - rect.left) / rect.width) * WIDTH;
       const py = ((e.clientY - rect.top) / rect.height) * HEIGHT;
       setTransform((t) => {
@@ -149,6 +214,12 @@ export function InfluenceGraph({
     },
     [],
   );
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [onWheel, hasNodes]); // the svg mounts once there are nodes
 
   // ----- drag: node (reheat + fix) or background (pan) -----
   const drag = useRef<
@@ -165,6 +236,8 @@ export function InfluenceGraph({
   };
   const onPointerDownBg = (e: React.PointerEvent) => {
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    userMoved.current = true;
+    cancelAnimationFrame(tweenRaf.current);
     drag.current = {
       mode: "pan",
       startX: e.clientX,
@@ -203,7 +276,7 @@ export function InfluenceGraph({
     drag.current = null;
   };
 
-  const resetView = () => setTransform({ k: 1, x: 0, y: 0 });
+  const fitView = () => animateTo(fitTransform());
 
   const neighbors = useMemo(() => {
     if (!hover) return null;
@@ -239,9 +312,9 @@ export function InfluenceGraph({
           <MousePointer2 size={11} /> scroll = zoom · drag = move
         </span>
         <button
-          onClick={resetView}
+          onClick={fitView}
           className="chip flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] text-[color:var(--muted)] transition hover:text-[color:var(--fg)]"
-          title="Reset view"
+          title="Fit the whole graph in view"
         >
           <Maximize2 size={11} /> Fit
         </button>
@@ -253,7 +326,6 @@ export function InfluenceGraph({
         preserveAspectRatio="xMidYMid meet"
         className="w-full touch-none select-none"
         style={{ height: "clamp(380px, 50vh, 600px)", cursor: drag.current?.mode === "pan" ? "grabbing" : "grab" }}
-        onWheel={onWheel}
         onPointerDown={onPointerDownBg}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
